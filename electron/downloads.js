@@ -87,7 +87,7 @@ class Downloads {
     const job = { child: null, abort: new AbortController(), stopped: false };
     job.done = new Promise((r) => (job.finish = r));
     this.jobs.set(task.id, job);
-    Object.assign(task, IDLE, { status: 'running', error: null, stage: 'Starting' });
+    Object.assign(task, IDLE, { status: 'running', error: null, stage: 'Reading link' });
     this.changed();
     try {
       await fsp.access(task.dir).catch(() => {
@@ -144,6 +144,8 @@ class Downloads {
     const args = [
       ...formatArgs(task),
       '--no-quiet', '--progress', '--newline', '--progress-delta', '0.25',
+      // Media servers sometimes accept a connection and then send nothing. Drop it quickly and try again.
+      '--socket-timeout', '10', '--retries', '20', '--fragment-retries', '20',
       '--concurrent-fragments', '4', '--no-mtime', '--continue', '--no-overwrites',
       '-P', task.dir,
       '-o', `${task.base.replace(/%/g, '%%')}.%(ext)s`,
@@ -162,6 +164,12 @@ class Downloads {
           task.partIds = parts.map((p) => p.id);
           this.store.save();
         } catch { /* single stream: no list */ }
+        task.stage = 'Connecting';
+        this.changed(false);
+      } else if (/^\[download\] Got error/.test(line)) {
+        const attempt = line.match(/Retrying (?:fragment \d+ )?\((\d+)\//)?.[1];
+        Object.assign(task, IDLE, { stage: `No response from the server. Retrying${attempt ? `, attempt ${attempt}` : ''}` });
+        this.changed(false);
       } else if (line.startsWith('FDFILE ')) {
         file = line.slice(7).trim();
       } else if (line.startsWith('FDPOST ')) {
